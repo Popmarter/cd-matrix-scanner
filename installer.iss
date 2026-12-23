@@ -1,4 +1,4 @@
-; Windows-installer voor CD-Matrix Scanner (Inno Setup 6). Wordt gebouwd in de workflow 'ringscan'.
+; Windows-installer voor CD-Matrix Scanner (Inno Setup 6). Wordt gebouwd in de workflow 'build'.
 ; Installeert per gebruiker (geen beheerdersrechten nodig) met een snelkoppeling in het Startmenu.
 #ifndef AppVersion
   #define AppVersion "0.0.0"

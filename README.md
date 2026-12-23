@@ -3,7 +3,8 @@
 Een kleine, losse Windows-app met één taak: **de binnenring van een cd scannen met een
 flatbedscanner, de gegraveerde tekst ontrollen en lezen, en die opslaan als `binnenring.txt`.**
 
-Los van de grote CD-Ripper-app in deze repo: geen rippen, geen Discogs, geen analyse.
+Los van CD-Ripper (eigen repo): geen rippen, geen analyse. Tot en met 2.1.0 stond deze code in de map
+`ringscan/` van Popmarter/CD-Ripper; de geschiedenis is meegenomen.
 
 ## Wat je nodig hebt
 
@@ -80,5 +81,5 @@ python -m ringscan scan --dpi 4800 --naam "Album" [--tweede]
 python -m pytest tests                  # met nagebootste scans (tests/synth.py)
 ```
 
-De Windows-exe wordt bij elke push door GitHub Actions gebouwd (workflow `ringscan`, artefact
-`CD-binnenring-windows`).
+De Windows-exe wordt bij elke push door GitHub Actions gebouwd (workflow `build`, artefacten
+`CD-Matrix-Scanner-windows` en `CD-Matrix-Scanner-installer`).
