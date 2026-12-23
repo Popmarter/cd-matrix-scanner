@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
-import os
 import time
 import re
 import shutil
@@ -124,7 +123,8 @@ def analyse(image: Path, folder: Path, n: int = 1, *, dpi: float | None = None, 
         if move_scan and image.resolve() != shown.resolve():
             # Verplaatsen in plaats van kopiëren: een scan van 4800 dpi opnieuw wegschrijven
             # kost seconden. De resolutie staat in binnenring-<nr>.txt.
-            os.replace(image, shown)
+            # (shutil.move: de tijdelijke scan kan op een andere schijf staan dan het archief)
+            shutil.move(str(image), str(shown))
         elif image.resolve() != shown.resolve():
             # Altijd deze scan wegschrijven (tot 0.1.4 bleef een oude scan.png staan als die er
             # al was; met de doorlopende nummering bestaat scan-<nr> nooit vooraf).
