@@ -601,6 +601,7 @@ class Backend(QObject):
                     info = None
                     source = "online" if not has_dump else "lokale dump en online"
                 n = len(cands)
+                self._rels = {int(c.rel["id"]): c.rel for c in cands if c.rel.get("id")}
                 view = [candidate_view(c, res.total) for c in cands[:25]]
 
                 def done():
@@ -673,18 +674,40 @@ class Backend(QObject):
         fname = next((f["name"] for f in self.s.get("folders") or [] if f["id"] == folder_id), str(folder_id))
 
         def add():
+            client = discogs_api.Client(token)
             try:
-                discogs_api.Client(token).add(folder_id, rid)
+                client.add(folder_id, rid)
             except Exception as e:  # noqa: BLE001
                 msg = str(e)
                 self.later(lambda: self.collMsg.emit(f"Niet gelukt: {msg}", True))
                 return
-            self.later(lambda: self._added(rid, fname))
+            # Gegevens voor de mapnaam: uit de zoekresultaten (dump of online), anders online ophalen.
+            rel = getattr(self, "_rels", {}).get(rid)
+            if rel is None:
+                try:
+                    rel = client.release(rid)
+                except Exception:  # noqa: BLE001 - dan alleen geen nieuwe mapnaam
+                    rel = None
+            self.later(lambda: self._added(rid, fname, rel))
         threading.Thread(target=add, daemon=True).start()
 
-    def _added(self, rid, fname):
+    def _added(self, rid, fname, rel=None):
         url = f"https://www.discogs.com/release/{rid}"
-        renamed = self._mark(self._session, None)  # staat nu in je collectie: markering klopt niet meer
+        renamed = ""
+        folder = self._session
+        try:
+            if rel and rel.get("id"):
+                new = session.rename(folder, session.discogs_name(rel))
+            else:
+                new = session.set_mark(folder, None)  # markering klopt niet meer
+                renamed = " (De gegevens van de uitgave waren niet op te halen; de mapnaam is niet veranderd.)"
+            if new != folder:
+                self._session = new
+                self._reload_strips()
+                renamed = f" De map heet nu: {new.name}"
+        except OSError as e:
+            renamed = (f" De mapnaam kon niet worden aangepast ({e.strerror or e}). Sluit Verkenner of andere "
+                       "programma's die de map open hebben.")
         try:
             session.set_discogs(self._session, url)
             kept = f" De link is bewaard in de cd-map: {url}."

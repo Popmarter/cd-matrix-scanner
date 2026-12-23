@@ -283,3 +283,22 @@ def test_strip_without_wrap_is_exactly_360():
     strip, h = review.strip_from_overview(img, wrap_deg=0)
     w90 = round(W * 95 / 100) - round(W * 5 / 100)
     assert strip.size == (4 * w90, H) and h == H
+
+
+def test_discogs_folder_name(tmp_path):
+    from ringscan import session
+
+    rel = {"id": 811870, "artists": ["The Cardigans"], "title": "Lovefool",
+           "formats": [{"name": "CD", "qty": "1", "descriptions": ["Single"]}]}
+    name = session.discogs_name(rel)
+    assert name == "811870-thecardigans-lovefool-cdsingle"
+    weird = session.discogs_name({"id": 5, "artists": ["AC/DC", "Bush (2)"], "title": 'A: "b"?',
+                                  "formats": [{"name": "CD", "qty": "2", "descriptions": ["Album"]}]})
+    assert weird == "5-ac_dc&bush-a__b__-2xcdalbum"
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir(); b.mkdir()
+    (tmp_path / name).mkdir()
+    (a / "scan-1.png").write_bytes(b"x")
+    na = session.rename(a, name)
+    assert na.name == name + "(2)" and (na / "scan-1.png").read_bytes() == b"x"
+    assert session.rename(b, name).name == name + "(3)"
