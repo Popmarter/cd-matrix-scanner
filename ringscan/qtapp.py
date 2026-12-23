@@ -9,10 +9,13 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+import uuid
 from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QUrl, Signal, Slot
@@ -47,6 +50,33 @@ _OV = re.compile(r"ring-ontrold-(\d+)\.png$")
 def _settings_file() -> Path:
     base = Path(os.environ.get("APPDATA") or Path.home() / ".config")
     return base / "ringscan" / "settings.json"
+
+
+# Tijdelijke scans staan nooit in het archief, alleen hier. Oude bestanden ruimt de app zelf op.
+TMP_DIR = Path(tempfile.gettempdir()) / "CD-Matrix-Scanner"
+TMP_MAX_AGE = 24 * 3600
+
+
+def tmp_file(prefix: str) -> Path:
+    TMP_DIR.mkdir(parents=True, exist_ok=True)
+    return TMP_DIR / f"{prefix}-{uuid.uuid4().hex[:12]}.png"
+
+
+def clean_tmp(max_age: float = TMP_MAX_AGE) -> int:
+    """Verwijdert oude tijdelijke scans, alleen in de eigen temp-map van de app."""
+    n, now = 0, time.time()
+    try:
+        files = list(TMP_DIR.iterdir())
+    except OSError:
+        return 0
+    for f in files:
+        try:
+            if f.is_file() and now - f.stat().st_mtime > max_age:
+                f.unlink()
+                n += 1
+        except OSError:
+            pass
+    return n
 
 
 def load_settings() -> dict:
@@ -173,6 +203,8 @@ class Backend(QObject):
         self._wait_msg = ""
         self._post.connect(lambda fn: fn())
         self._lock = threading.Lock()
+        self._renamed: dict[Path, Path] = {}  # oude -> nieuwe mapnaam, voor een scan die nog loopt
+        threading.Thread(target=clean_tmp, daemon=True).start()
 
     def later(self, fn):
         """Voer fn uit in de hoofdthread (vanuit een werkthread)."""
@@ -441,7 +473,7 @@ class Backend(QObject):
     def _disc_job(self, exe, prof, disc_dpi, folder: Path) -> tuple[Path | None, str]:
         """Archiefbeeld van de hele cd, in kleur, terwijl de cd nog op dezelfde plek ligt.
         Mislukt dit, dan blijft de ringscan gewoon staan (alleen een waarschuwing)."""
-        tmp = folder / "_cd.png"
+        tmp = tmp_file("cd")
         self.later(lambda: self._tick_start(f"Archiefbeeld van de hele cd op {disc_dpi} dpi"))
         try:
             naps2.scan(exe, tmp, disc_dpi, size_mm=naps2.DISC_MM, profile=prof, gray=False)
@@ -454,7 +486,7 @@ class Backend(QObject):
 
     def _scan_job(self, exe, prof, dpi, folder: Path, disc_dpi: int = 0):
         try:
-            tmp = folder / "_scan.png"
+            tmp = tmp_file("scan")
             t0 = time.monotonic()
             try:
                 naps2.scan(exe, tmp, dpi, profile=prof)
@@ -463,6 +495,9 @@ class Backend(QObject):
             secs = time.monotonic() - t0
             disc, disc_warn = self._disc_job(exe, prof, disc_dpi, folder) if disc_dpi else (None, "")
             real = pipeline.dpi_from_size(tmp, naps2.SCAN_MM)
+            folder = self._current_path(folder)
+            if not folder.is_dir():
+                raise RuntimeError(f"De map van de cd bestaat niet meer: {folder}. De scan staat tijdelijk in {tmp}.")
             src = f"NAPS2, profiel '{prof}', gevraagd {dpi} dpi, scannen {secs:.0f} s"
             a = pipeline.unroll(tmp, folder, dpi=real, source=src, move_scan=True,
                                 progress=lambda m, f: self.later(lambda: self._set_status(m, f)))
@@ -474,12 +509,12 @@ class Backend(QObject):
                 dest, k = folder / f"cd-{a.num}.png", 2
                 while dest.exists():
                     dest, k = folder / f"cd-{a.num}-{k}.png", k + 1
-                disc.rename(dest)
+                shutil.move(str(disc), str(dest))
                 disc_name = f", archiefbeeld {dest.name}"
 
             def done():
                 self._set_busy(False)
-                if self._session == folder:
+                if self._session == self._current_path(folder):
                     self._reload_strips()
                     self.sessionChanged.emit()
                     self.scanned.emit(a.num)
@@ -601,6 +636,7 @@ class Backend(QObject):
                     info = None
                     source = "online" if not has_dump else "lokale dump en online"
                 n = len(cands)
+                self._rels = {int(c.rel["id"]): c.rel for c in cands if c.rel.get("id")}
                 view = [candidate_view(c, res.total) for c in cands[:25]]
 
                 def done():
@@ -627,6 +663,7 @@ class Backend(QObject):
             return (f" De mapnaam kon niet worden aangepast ({e.strerror or e}). Sluit Verkenner of andere "
                     "programma's die de map open hebben.")
         if new != folder:
+            self._renamed[folder] = new
             if self._session == folder:
                 self._session = new
                 self._reload_strips()
@@ -673,18 +710,49 @@ class Backend(QObject):
         fname = next((f["name"] for f in self.s.get("folders") or [] if f["id"] == folder_id), str(folder_id))
 
         def add():
+            client = discogs_api.Client(token)
             try:
-                discogs_api.Client(token).add(folder_id, rid)
+                client.add(folder_id, rid)
             except Exception as e:  # noqa: BLE001
                 msg = str(e)
                 self.later(lambda: self.collMsg.emit(f"Niet gelukt: {msg}", True))
                 return
-            self.later(lambda: self._added(rid, fname))
+            # Gegevens voor de mapnaam: uit de zoekresultaten (dump of online), anders online ophalen.
+            rel = getattr(self, "_rels", {}).get(rid)
+            if rel is None:
+                try:
+                    rel = client.release(rid)
+                except Exception:  # noqa: BLE001 - dan alleen geen nieuwe mapnaam
+                    rel = None
+            self.later(lambda: self._added(rid, fname, rel))
         threading.Thread(target=add, daemon=True).start()
 
-    def _added(self, rid, fname):
+    def _current_path(self, folder: Path) -> Path:
+        """Volgt hernoemingen van de cd-map tijdens een scan."""
+        seen = set()
+        while folder in self._renamed and folder not in seen:
+            seen.add(folder)
+            folder = self._renamed[folder]
+        return folder
+
+    def _added(self, rid, fname, rel=None):
         url = f"https://www.discogs.com/release/{rid}"
-        renamed = self._mark(self._session, None)  # staat nu in je collectie: markering klopt niet meer
+        renamed = ""
+        folder = self._session
+        try:
+            if rel and rel.get("id"):
+                new = session.rename(folder, session.discogs_name(rel))
+            else:
+                new = session.set_mark(folder, None)  # markering klopt niet meer
+                renamed = " (De gegevens van de uitgave waren niet op te halen; de mapnaam is niet veranderd.)"
+            if new != folder:
+                self._renamed[folder] = new
+                self._session = new
+                self._reload_strips()
+                renamed = f" De map heet nu: {new.name}"
+        except OSError as e:
+            renamed = (f" De mapnaam kon niet worden aangepast ({e.strerror or e}). Sluit Verkenner of andere "
+                       "programma's die de map open hebben.")
         try:
             session.set_discogs(self._session, url)
             kept = f" De link is bewaard in de cd-map: {url}."

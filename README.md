@@ -33,6 +33,8 @@ Alles staat in één venster, gebouwd met Qt Quick (PySide6) in de Windows 11-st
 
 Na elke ringscan maakt de app, terwijl de cd nog in dezelfde hoek ligt, een archiefbeeld van de hele cd in kleur (`cd-<nr>.png`, 125 × 125 mm, standaard 600 dpi). Bij **Instellingen** zet je dit uit of kies je 300 of 1200 dpi.
 
+Na **Toevoegen aan collectie** krijgt de map van de cd de naam `releasenummer-artiest-titel-format`, in kleine letters en zonder spaties, bijvoorbeeld `811870-thecardigans-lovefool-cdsingle`. Bestaat die naam al, dan komt er `(2)`, `(3)` … achter. Bestaande mappen blijven ongemoeid.
+
 **Opnieuw scannen** maakt een nieuwe scan; de vorige blijft bewaard. Oude cd-mappen met meerdere scans
 tonen knoppen Scan 1 / Scan 2 boven de band. Er wordt niets meer automatisch gelezen (geen OCR).
 

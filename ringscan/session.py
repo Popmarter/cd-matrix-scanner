@@ -119,3 +119,58 @@ def set_discogs(folder: Path, url: str) -> None:
 
 def discogs_url(folder: Path) -> str:
     return (read(folder) or {}).get("discogs_release") or ""
+
+
+_BAD = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+_DISCOGS_NUM = re.compile(r"\s*\(\d+\)$")  # "Bush (2)" op Discogs = tweede artiest met die naam
+_KINDS = ("Album", "Single", "EP", "Mini-Album", "Maxi-Single", "Compilation", "Sampler")
+NAME_MAX = 120  # Windows staat standaard 260 tekens voor het hele pad toe
+
+
+def _safe(s: str) -> str:
+    """Geen tekens die Windows weigert, en geen spaties (wens van Bas)."""
+    return re.sub(r"\s+", "", _BAD.sub("_", str(s or "")))
+
+
+def format_short(rel: dict) -> str:
+    """'cd album', '2xcd album', 'cd single' … uit het eerste format van de uitgave."""
+    fmts = rel.get("formats") or []
+    if not fmts:
+        return "cd"
+    f = fmts[0]
+    name = f.get("name") or "CD"
+    qty = str(f.get("qty") or "1").strip()
+    if qty.isdigit() and int(qty) > 1:
+        name = f"{qty}x{name}"
+    kind = next((d for d in f.get("descriptions") or [] if d in _KINDS), "")
+    return f"{name} {kind}".strip()
+
+
+def discogs_name(rel: dict) -> str:
+    """[releasenummer]-[albumartist]-[albumtitle]-[format], alles in kleine letters, zonder
+    spaties en veilig voor Windows. Lange titels worden ingekort; het releasenummer staat altijd vooraan."""
+    arts = [_DISCOGS_NUM.sub("", a if isinstance(a, str) else a.get("name", "")) for a in rel.get("artists") or []]
+    artist = _safe("&".join(a for a in arts if a)) or "onbekend"
+    title = _safe(rel.get("title")) or "zondertitel"
+    fmt = _safe(format_short(rel))
+    rid = str(int(rel["id"]))
+    room = NAME_MAX - len(rid) - len(fmt) - 3
+    if len(artist) > room // 2 and len(artist) + len(title) > room:
+        artist = artist[: max(room // 2, room - len(title))].rstrip()
+    if len(artist) + len(title) > room:
+        title = title[: room - len(artist)].rstrip()
+    name = f"{rid}-{artist}-{title}-{fmt}".lower()
+    return name.rstrip(" .")
+
+
+def rename(folder: Path, name: str) -> Path:
+    """Geeft de map een nieuwe naam (alleen de naam; alle bestanden blijven erin). Bestaat die
+    naam al, dan komt er '(2)', '(3)' … direct achter. Nooit iets overschrijven."""
+    folder = Path(folder)
+    if folder.name == name:
+        return folder
+    new, k = folder.with_name(name), 2
+    while new.exists():
+        new, k = folder.with_name(f"{name}({k})"), k + 1
+    folder.rename(new)
+    return new
